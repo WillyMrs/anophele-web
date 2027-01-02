@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Anophèle</title>
+<meta name="claude:search" content="Anophèle, jeu d'action 2D en pixel art jouable dans le navigateur. On pilote un drone tueur dans un laboratoire sombre : voler, viser, tirer, lancer des roquettes, faire tout sauter. Clavier et souris sur ordinateur, deux joysticks tactiles sur téléphone et tablette. Jeu violent, pour adultes.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#07090e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Anophèle">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-192.png">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#07090e;color:#e4e8f0;font:17px/1.5 system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:0;touch-action:none;-webkit-user-select:none;user-select:none}
+#accueil{position:fixed;inset:0;display:grid;place-items:center;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));overflow:auto;text-align:center;background:linear-gradient(#07090ed0,#07090e90 45%,#07090ef0),url(fond.png) center/cover #07090e;image-rendering:pixelated}
+#accueil[hidden],#tourner[hidden],#coin[hidden]{display:none}
+#tourner{position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;background:#07090e;font-size:22px;font-weight:700}
+h1{font-size:clamp(40px,9vmin,76px);line-height:1.05;margin:0 0 8px;font-weight:800}
+p{margin:0 auto 18px;max-width:34em}
+#barre{height:12px;width:min(420px,80vw);margin:0 auto 10px;background:#242a38}
+#barre i{display:block;height:100%;width:0;background:#7be06a}
+button{min-height:52px;margin:6px;padding:10px 28px;border:0;background:#c8302a;color:#fff;font:700 19px/1.2 system-ui,sans-serif;cursor:pointer}
+button.second{background:#39435a}
+button:focus-visible{outline:3px solid #7be06a;outline-offset:3px}
+kbd{font:600 15px/1 ui-monospace,monospace;background:#242a38;padding:3px 7px}
+#aide{line-height:1.9}
+#adultes{color:#aab4c8;font-size:15px;margin-top:14px}
+#coin{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));max-width:22em;text-align:right;color:#aab4c8;font-size:14px;pointer-events:none}
+#coin button{pointer-events:auto;min-height:44px;margin:0;font-size:16px}
+#erreur{color:#ffb3a6;overflow-wrap:anywhere}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<canvas id="unity-canvas" tabindex="0"></canvas>
+<main id="accueil">
+  <div>
+    <h1>Anophèle</h1>
+    <p id="aide"></p>
+    <div id="charge"><div id="barre"><i></i></div><p id="etat">Chargement…</p></div>
+    <p id="adultes">Jeu très violent et sanglant, réservé aux adultes.</p>
+    <p id="erreur" role="alert"></p>
+    <button id="recharger" hidden>Recharger</button>
+  </div>
+</main>
+<div id="coin" hidden><button id="plein" class="second">Plein écran</button><span id="iphone" hidden>Plein écran sur iPhone : Partager, puis « Sur l'écran d'accueil ».</span></div>
+<div id="tourner" hidden><p>Tourne ton appareil à l'horizontale pour jouer.</p></div>
+<script>
+{
+  // Un navigateur retient le son jusqu'au premier toucher : on le réveille ici, au moment même du geste (sur iPhone, après coup ne suffit pas).
+  const Audio = window.AudioContext || window.webkitAudioContext, contexts = [];
+  if (Audio) window.AudioContext = window.webkitAudioContext = class extends Audio { constructor(...a) { super(...a); contexts.push(this); } };
+  const wake = () => { for (const c of contexts) if (c.state !== 'running' && c.state !== 'closed') c.resume().catch(() => {}); };
+  for (const e of ['touchend', 'pointerup', 'click', 'keydown']) addEventListener(e, wake, { capture: true, passive: true });
+}
+{
+  // Les deux gros fichiers voyagent compressés (trois fois moins à télécharger) et sont dépliés ici ; la construction écrit leur taille.
+  const sizes = { '.wasm': [36065393, 'application/wasm'], '.data': [15405478, 'application/octet-stream'] }, load = window.fetch.bind(window);
+  window.fetch = async (what, options) => {
+    const url = String(what && what.url || what), kind = Object.keys(sizes).find(k => url.split('?')[0].endsWith(k));
+    if (!kind) return load(what, options);
+    const packed = await load(url.replace(/(\?|$)/, '.gz.bin$1'));
+    if (!packed.ok) throw new Error('fichier introuvable (' + packed.status + ')');
+    return new Response(packed.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Length': sizes[kind][0], 'Content-Type': sizes[kind][1] } });
+  };
+}
+</script>
+<script src="Build/Web.loader.js?v=20270102001847"></script>
+<script>
+{
+  const $ = id => document.getElementById(id), canvas = $('unity-canvas');
+  const tactile = matchMedia('(pointer: coarse)').matches;
+  if (tactile) $('aide').textContent = "Tiens l'appareil à l'horizontale. Pouce gauche pour voler, joystick rouge pour viser et tirer.";
+  else $('aide').innerHTML = '<kbd>ZQSD</kbd> ou flèches pour voler, souris pour viser, clic pour tirer.<br><kbd>Espace</kbd> ou clic droit pour les roquettes, <kbd>Échap</kbd> pour la pause.';
+  let game = null;
+  const pause = () => { if (game && $('accueil').hidden) game.SendMessage('Interface', 'Pause'); }; // l'objet qui porte PauseController
+  const fail = m => {
+    $('accueil').hidden = false; $('charge').hidden = $('coin').hidden = true; $('recharger').hidden = false;
+    $('erreur').textContent = "Le jeu s'est arrêté : " + m;
+  };
+  $('recharger').onclick = () => location.reload();
+  const turn = () => {
+    const upright = tactile && innerHeight > innerWidth && $('accueil').hidden;
+    if (upright && $('tourner').hidden) pause();
+    $('tourner').hidden = !upright;
+  };
+  addEventListener('resize', turn);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); }); // un appel, une autre application : le jeu attend
+  // Le jeu a son propre accueil. Tant qu'il est ouvert, la page ne garde que ses boutons à elle, dans un coin.
+  let title = false;
+  const corner = () => { $('coin').hidden = !title || !!document.fullscreenElement; };
+  // Le jeu l'appelle dès que son accueil est affiché : la page s'efface à ce moment-là, pas avant (sinon on regarde le logo du moteur).
+  const reveal = () => { if ($('accueil').hidden || !$('recharger').hidden) return; $('accueil').hidden = true; canvas.focus(); turn(); };
+  window.anopheleTitle = open => { title = open; corner(); reveal(); };
+  // En plein écran, le navigateur garde Échap pour lui : on met en pause à sa place.
+  document.addEventListener('fullscreenchange', () => { corner(); if (!document.fullscreenElement) pause(); });
+  canvas.addEventListener('webglcontextlost', () => fail("l'affichage a été coupé, sans doute par manque de mémoire."));
+  // Sur un téléphone, la vue se rapproche et les boutons grossissent (SmallScreen, dans le jeu). Une tablette ou un ordinateur ne changent pas.
+  const small = tactile && Math.min(screen.width, screen.height) < 500, view = small ? [576, 288] : [640, 360];
+  // Le jeu agrandit ses pixels par nombres entiers, sur une base de 640 × 360 (576 × 288 au téléphone) : on dessine à un multiple exact, et la page étire
+  // le reste. Sans cela, la vue s'éloigne dès que la fenêtre n'est pas un multiple de cette taille.
+  const fit = () => {
+    const w = canvas.clientWidth, h = canvas.clientHeight, k = Math.min(w / view[0], h / view[1]);
+    if (!(k > 0)) return;
+    const s = Math.min(4, Math.max(1, Math.round(k * (window.devicePixelRatio || 1)))) / k, W = Math.round(w * s), H = Math.round(h * s);
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  };
+  new ResizeObserver(fit).observe(canvas);
+  fit();
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  $('plein').onclick = () => {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+      .then(() => screen.orientation && screen.orientation.lock ? screen.orientation.lock('landscape') : 0).catch(() => {}).then(() => { corner(); canvas.focus(); });
+  };
+  if (!document.fullscreenEnabled) $('plein').hidden = true;
+  $('iphone').hidden = !(/iPhone/.test(navigator.userAgent) && !navigator.standalone && self === top);
+  if (typeof DecompressionStream !== 'function') fail('ce navigateur est trop ancien, il faut le mettre à jour.');
+  else if (typeof createUnityInstance !== 'function') fail('le programme de chargement manque.');
+  else createUnityInstance(canvas, {
+    arguments: small ? ['-petit-ecran'] : [],
+    dataUrl: 'Build/Web.data?v=20270102001847',
+    frameworkUrl: 'Build/Web.framework.js?v=20270102001847',
+    codeUrl: 'Build/Web.wasm?v=20270102001847',
+    streamingAssetsUrl: 'StreamingAssets',
+    companyName: "WillyMrs",
+    productName: "Anophèle",
+    productVersion: "1.0",
+    autoSyncPersistentDataPath: true,
+    matchWebGLToCanvasSize: false,
+    // Seules les pannes dont le jeu ne se remet pas ramènent à l'accueil.
+    errorHandler: m => { if (/abort|out of memory|memory access|RuntimeError|unreachable|null function/i.test(m)) fail(m); else console.warn(m); return true; },
+    showBanner: (m, type) => { if (type === 'error') fail(m); else console.warn(m); },
+  }, k => { $('barre').firstElementChild.style.width = Math.round(k * 100) + '%'; $('etat').textContent = 'Chargement… ' + Math.round(k * 100) + ' %'; })
+    .then(instance => { game = instance; $('etat').textContent = 'Démarrage…'; setTimeout(reveal, 9000); })
+    .catch(e => fail(e && e.message || String(e)));
+}
+</script>
+</body>
+</html>
